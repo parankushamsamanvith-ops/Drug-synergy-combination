@@ -47,7 +47,18 @@ NAME_TO_SMILES = {v: k for k, v in KNOWN_DRUG_NAMES.items()}
 # Cache dictionaries in memory for performance
 _DRS_CACHE = None
 _DS_CACHE = None
+_STRUCT_CACHE = None
 _CELL_CACHE = None
+
+# Verified benchmark cell lines present in the multi-omics graph matrix
+BENCHMARK_CELL_LINES = [
+    "ACH-000788",
+    "ACH-000657",
+    "ACH-000219",
+    "ACH-000713",
+    "ACH-001061",
+    "ACH-000757",
+]
 
 
 def get_drug_name(smiles: str) -> str:
@@ -59,18 +70,42 @@ def get_drug_name(smiles: str) -> str:
 
 def load_drug_signatures(feature_mode: str = "DRS") -> Dict[str, np.ndarray]:
     """
-    Loads real precomputed drug transcriptomic signatures from disk.
+    Loads real precomputed drug representations from disk:
     - DRS: DEGsenWithMASK.npy (Differential expression between resistant vs sensitive cells: mu^R - mu^S)
     - DS: DEGWithMASK.npy (Differential expression between treated vs untreated cells)
+    - Structure: drugSmile_drugSubEmbed_2644.npy (ESPF chemical substructure token embeddings)
     Returns: Dict[smiles, 165-dim numpy vector]
     """
-    global _DRS_CACHE, _DS_CACHE
-    if feature_mode.upper() == "DRS" and _DRS_CACHE is not None:
+    global _DRS_CACHE, _DS_CACHE, _STRUCT_CACHE
+    mode = feature_mode.upper()
+    if mode == "DRS" and _DRS_CACHE is not None:
         return _DRS_CACHE
-    if feature_mode.upper() == "DS" and _DS_CACHE is not None:
+    if mode == "DS" and _DS_CACHE is not None:
         return _DS_CACHE
+    if mode == "STRUCTURE" and _STRUCT_CACHE is not None:
+        return _STRUCT_CACHE
 
-    file_name = "DEGsenWithMASK.npy" if feature_mode.upper() == "DRS" else "DEGWithMASK.npy"
+    if mode == "STRUCTURE":
+        struct_path = os.path.join(SIGNATURE_DIR, "drugSmile_drugSubEmbed_2644.npy")
+        if not os.path.exists(struct_path):
+            raise FileNotFoundError(f"Structure embedding file {struct_path} not found.")
+        raw_struct = np.load(struct_path, allow_pickle=True).item()
+        out_dict = {}
+        dim = 165
+        for smiles, val in raw_struct.items():
+            tokens, mask = val[0], val[1]
+            vec = np.zeros(dim, dtype=np.float32)
+            for tok, m in zip(tokens, mask):
+                if m and int(tok) > 0:
+                    vec[int(tok) % dim] += 1.0
+            norm = np.linalg.norm(vec)
+            if norm > 0:
+                vec = vec / norm
+            out_dict[smiles] = vec
+        _STRUCT_CACHE = out_dict
+        return out_dict
+
+    file_name = "DEGsenWithMASK.npy" if mode == "DRS" else "DEGWithMASK.npy"
     file_path = os.path.join(SIGNATURE_DIR, file_name)
 
     if not os.path.exists(file_path):
@@ -83,12 +118,11 @@ def load_drug_signatures(feature_mode: str = "DRS") -> Dict[str, np.ndarray]:
         if isinstance(val, (tuple, list)) and len(val) >= 1:
             expr_vec = np.array(val[0], dtype=np.float32)
             mask_vec = np.array(val[1], dtype=np.float32) if len(val) > 1 else np.ones_like(expr_vec)
-            # Combine expression and mask for 330-dim or use expression
             out_dict[smiles] = expr_vec * mask_vec
         else:
             out_dict[smiles] = np.array(val, dtype=np.float32)
 
-    if feature_mode.upper() == "DRS":
+    if mode == "DRS":
         _DRS_CACHE = out_dict
     else:
         _DS_CACHE = out_dict
