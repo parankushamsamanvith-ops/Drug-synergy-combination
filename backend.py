@@ -1,15 +1,16 @@
 """
 FastAPI REST API Backend for Drug Synergy Prediction using Real Benchmarks.
-Serves live predictions from trained OncologyScreen and O'Neil models.
+Serves live predictions, partner screening, and multi-model CV stats
+from trained OncologyScreen and O'Neil models.
 """
 
 import os
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
 
 from src.inference import get_predictor
 
@@ -19,7 +20,7 @@ INDEX_FILE = os.path.join(STATIC_DIR, "index.html")
 app = FastAPI(
     title="SynRes-AI Real Benchmark Drug Synergy Backend",
     description="Drug Resistance Signature (DRS) Synergy Prediction API on real clinical benchmarks",
-    version="2.0.0"
+    version="2.1.0",
 )
 
 app.add_middleware(
@@ -39,6 +40,13 @@ predictor = get_predictor()
 class PredictRequest(BaseModel):
     drug_a: str
     drug_b: str
+    cell_line: Optional[str] = "ACH-000788"
+    dataset: Optional[str] = "OncologyScreen"
+    feature_type: Optional[str] = "DRS"
+
+
+class ScreenRequest(BaseModel):
+    drug_a: str
     cell_line: Optional[str] = "ACH-000788"
     dataset: Optional[str] = "OncologyScreen"
     feature_type: Optional[str] = "DRS"
@@ -70,7 +78,7 @@ def serve_frontend():
         "service": "SynRes-AI Backend",
         "status": "online",
         "reference": "Frontiers in Pharmacology (2025)",
-        "docs": "/docs"
+        "docs": "/docs",
     }
 
 
@@ -80,7 +88,7 @@ def health():
         "status": "healthy",
         "real_models_loaded": list(predictor.real_models.keys()),
         "total_drugs": len(predictor.drs_dict),
-        "total_cell_lines": len(predictor.cell_dict)
+        "total_cell_lines": len(predictor.cell_dict),
     }
 
 
@@ -92,45 +100,53 @@ def get_drugs():
 
 @app.get("/api/cell-lines")
 def get_cell_lines():
-    """Returns supported real cell lines."""
-    return predictor.get_supported_cell_lines()
+    """Returns supported real cell lines with tissue labels."""
+    return predictor.get_cell_line_options()
 
 
 @app.post("/api/predict", response_model=PredictResponse)
+@app.post("/predict", response_model=PredictResponse)
 def predict_synergy(req: PredictRequest):
-    """
-    Predicts drug synergy score on real benchmark assays using trained XGBoost DRS models.
-    """
+    """Predicts drug synergy score on real benchmark assays using trained DRS/DS/Structure models."""
     try:
-        result = predictor.predict(
+        return predictor.predict(
             drug_a=req.drug_a,
             drug_b=req.drug_b,
             cell_line=req.cell_line,
             dataset=req.dataset,
-            feature_type=req.feature_type
+            feature_type=req.feature_type,
         )
-        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/screen")
+def screen_partner_drugs(req: ScreenRequest):
+    """Screens and ranks all supported partner drugs for drug_a in the given cell line."""
+    try:
+        return {
+            "drug_a": req.drug_a,
+            "cell_line": req.cell_line,
+            "dataset": req.dataset,
+            "feature_type": req.feature_type,
+            "candidates": predictor.screen_partners(
+                drug_a=req.drug_a,
+                cell_line=req.cell_line,
+                dataset=req.dataset,
+                feature_type=req.feature_type,
+            ),
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/benchmark-stats")
 def get_benchmark_stats():
-    """
-    Returns real cross-validation performance comparison on OncologyScreen and O'Neil datasets.
-    """
-    return {
-        "OncologyScreen": {
-            "DRS": {"samples": 1160, "RMSE": 13.52, "Pearson_r": 0.758, "Spearman_rho": 0.743, "AUC": 0.895},
-            "DS": {"samples": 1160, "RMSE": 20.09, "Pearson_r": 0.253, "Spearman_rho": 0.257, "AUC": 0.628}
-        },
-        "Oneil": {
-            "DRS": {"samples": 2714, "RMSE": 13.14, "Pearson_r": 0.758, "Spearman_rho": 0.740, "AUC": 0.872},
-            "DS": {"samples": 2714, "RMSE": 19.70, "Pearson_r": 0.195, "Spearman_rho": 0.183, "AUC": 0.577}
-        }
-    }
+    """Returns real 5-fold CV performance across datasets, models, and feature spaces."""
+    return predictor.get_benchmark_summary()
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="127.0.0.1", port=8000)

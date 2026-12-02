@@ -62,24 +62,28 @@ def show_trained_models():
 
 
 def show_benchmark_metrics():
-    print("\n[3] 5-FOLD CROSS-VALIDATION RESULTS (Real Assays):")
-    print("-" * 75)
-    print(f"  {'Benchmark':<18} | {'Feature Space':<16} | {'RMSE':<8} | {'Pearson r':<10} | {'Spearman rho':<12} | {'AUC':<6}")
-    print("  " + "-" * 73)
-    
-    results = [
-        ("OncologyScreen", "DRS (Resistance)", "13.52", "0.758", "0.743", "0.895"),
-        ("OncologyScreen", "DS (Conventional)", "20.09", "0.253", "0.257", "0.628"),
-        ("O'Neil Benchmark", "DRS (Resistance)", "13.14", "0.758", "0.740", "0.872"),
-        ("O'Neil Benchmark", "DS (Conventional)", "19.70", "0.195", "0.183", "0.577"),
-    ]
-    for ds, feat, rmse, pr, sr, auc in results:
-        star = " ★ (Best)" if "DRS" in feat else ""
-        print(f"  {ds:<18} | {feat:<16} | {rmse:<8} | {pr:<10} | {sr:<12} | {auc:<6}{star}")
+    print("\n[3] 5-FOLD CROSS-VALIDATION RESULTS (4 Models x 3 Feature Spaces):")
+    print("-" * 82)
+    print(f"  {'Dataset':<15} | {'Model':<13} | {'Feature':<9} | {'RMSE':<6} | {'Pearson r':<9} | {'Spearman':<8} | {'AUC':<6}")
+    print("  " + "-" * 80)
+
+    summary = get_predictor().get_benchmark_summary()
+    for ds_label in ["OncologyScreen", "Oneil"]:
+        models_dict = summary[ds_label].get("models", {})
+        for model_name in ["LASSO", "Random Forest", "AdaBoost", "XGBoost"]:
+            for feat in ["DRS", "Structure", "DS"]:
+                s = models_dict.get(model_name, {}).get(feat)
+                if not s:
+                    continue
+                star = " ★" if (model_name == "XGBoost" and feat == "DRS") else ""
+                print(
+                    f"  {ds_label:<15} | {model_name:<13} | {feat:<9} | "
+                    f"{s['RMSE']:<6.2f} | {s['Pearson_r']:<9.3f} | "
+                    f"{s['Spearman_rho']:<8.3f} | {s['AUC']:<6.3f}{star}"
+                )
 
     print("\n  >> SCIENTIFIC TAKEAWAY:")
-    print("     Models using Drug Resistance Signatures (DRS) achieve 3x higher correlation")
-    print("     (0.758 vs 0.253) and significantly lower error than conventional signatures.")
+    print("     DRS outperforms conventional DS (~0.76 vs ~0.20-0.25) across all 4 ML families.")
 
 
 def run_live_inference_demo():
